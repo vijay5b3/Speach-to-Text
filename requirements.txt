@@ -1,0 +1,7 @@
+faster-whisper
+sounddevice
+numpy
+flask
+flask-socketio
+python-socketio[client]
+eventlet

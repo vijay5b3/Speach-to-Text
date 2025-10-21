@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Real-Time Speech to Text</title>
+    <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: white;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 20px;
+        }
+
+        .header h1 {
+            font-size: 2em;
+            margin-bottom: 10px;
+            color: #333;
+        }
+
+        .controls {
+            padding: 15px;
+            margin-bottom: 20px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 15px;
+            border-bottom: 2px solid #e0e0e0;
+        }
+
+        .btn {
+            padding: 10px 25px;
+            font-size: 14px;
+            border: 1px solid #ddd;
+            background: white;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        .btn-start {
+            border-color: #10b981;
+            color: #10b981;
+        }
+
+        .btn-start:hover:not(:disabled) {
+            background: #10b981;
+            color: white;
+        }
+
+        .btn-stop {
+            border-color: #ef4444;
+            color: #ef4444;
+        }
+
+        .btn-stop:hover:not(:disabled) {
+            background: #ef4444;
+            color: white;
+        }
+
+        .btn-clear {
+            border-color: #f59e0b;
+            color: #f59e0b;
+        }
+
+        .btn-clear:hover {
+            background: #f59e0b;
+            color: white;
+        }
+
+        .btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .status {
+            text-align: center;
+            padding: 8px;
+            margin-bottom: 15px;
+            font-size: 0.9em;
+            color: #666;
+        }
+
+        .transcription-panel {
+            border: 1px solid #e0e0e0;
+        }
+
+        .panel-header {
+            background: #f5f5f5;
+            padding: 10px 15px;
+            font-size: 1em;
+            font-weight: 600;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid #e0e0e0;
+        }
+
+        .word-count {
+            font-size: 0.9em;
+            color: #666;
+        }
+
+        .transcription-container {
+            height: 500px;
+            overflow-y: auto;
+            padding: 15px;
+            background: white;
+        }
+
+        .transcription-item {
+            padding: 10px 0;
+            margin-bottom: 10px;
+            border-bottom: 1px solid #f0f0f0;
+        }
+
+        .timestamp {
+            font-size: 0.75em;
+            color: #999;
+            margin-bottom: 5px;
+        }
+
+        .text-content {
+            font-size: 1em;
+            line-height: 1.6;
+            color: #333;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 60px 20px;
+            color: #999;
+        }
+
+        .empty-state h3 {
+            font-size: 1.2em;
+            margin-bottom: 10px;
+        }
+
+        /* Scrollbar styling */
+        .transcription-container::-webkit-scrollbar {
+            width: 8px;
+        }
+
+        .transcription-container::-webkit-scrollbar-track {
+            background: #f5f5f5;
+        }
+
+        .transcription-container::-webkit-scrollbar-thumb {
+            background: #ccc;
+        }
+
+        .transcription-container::-webkit-scrollbar-thumb:hover {
+            background: #999;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>Real-Time Speech to Text</h1>
+        </div>
+
+        <div class="controls">
+            <button id="startBtn" class="btn btn-start" onclick="startTranscription()">
+                Start
+            </button>
+            <button id="stopBtn" class="btn btn-stop" onclick="stopTranscription()" disabled>
+                Stop
+            </button>
+            <button id="clearBtn" class="btn btn-clear" onclick="clearTranscriptions()">
+                Clear
+            </button>
+        </div>
+
+        <div id="status" class="status">
+            Connecting...
+        </div>
+
+        <div class="transcription-panel">
+            <div class="panel-header">
+                <span>Live Transcriptions</span>
+                <span class="word-count">Words: <span id="wordCount">0</span></span>
+            </div>
+            <div class="transcription-container" id="transcriptionContainer">
+                <div class="empty-state">
+                    <h3>No transcriptions yet</h3>
+                    <p>Click "Start" and play some audio to begin</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const socket = io();
+        let isRunning = false;
+        let wordCount = 0;
+
+        socket.on('connect', function() {
+            updateStatus('connected', 'Connected');
+        });
+
+        socket.on('disconnect', function() {
+            updateStatus('disconnected', 'Disconnected');
+        });
+
+        socket.on('connection_response', function(data) {
+            console.log(data.data);
+        });
+
+        socket.on('quick_transcription', function(data) {
+            console.log('Received quick_transcription:', data);
+            addTranscription(data.text, 'quick');
+        });
+
+        socket.on('final_transcription', function(data) {
+            console.log('Received final_transcription:', data);
+            addTranscription(data.text, 'final');
+        });
+
+        socket.on('status', function(data) {
+            console.log(data.message);
+        });
+
+        socket.on('error', function(data) {
+            alert('Error: ' + data.message);
+        });
+
+        function updateStatus(type, message) {
+            const statusEl = document.getElementById('status');
+            statusEl.textContent = message;
+        }
+
+        function startTranscription() {
+            socket.emit('start_transcription');
+            isRunning = true;
+            document.getElementById('startBtn').disabled = true;
+            document.getElementById('stopBtn').disabled = false;
+            updateStatus('running', 'Recording...');
+        }
+
+        function stopTranscription() {
+            socket.emit('stop_transcription');
+            isRunning = false;
+            document.getElementById('startBtn').disabled = false;
+            document.getElementById('stopBtn').disabled = true;
+            updateStatus('connected', 'Connected');
+        }
+
+        function addTranscription(text, type) {
+            const container = document.getElementById('transcriptionContainer');
+            
+            // Remove empty state if present
+            const emptyState = container.querySelector('.empty-state');
+            if (emptyState) {
+                emptyState.remove();
+            }
+
+            // Create transcription item
+            const item = document.createElement('div');
+            item.className = 'transcription-item';
+            
+            const timestamp = new Date().toLocaleTimeString();
+            
+            item.innerHTML = `
+                <div class="timestamp">${timestamp}</div>
+                <div class="text-content">${escapeHtml(text)}</div>
+            `;
+            
+            container.appendChild(item);
+            container.scrollTop = container.scrollHeight;
+
+            // Update word count
+            wordCount += text.split(/\s+/).length;
+            document.getElementById('wordCount').textContent = wordCount;
+        }
+
+        function clearTranscriptions() {
+            const container = document.getElementById('transcriptionContainer');
+            container.innerHTML = `
+                <div class="empty-state">
+                    <h3>No transcriptions yet</h3>
+                    <p>Click "Start" and play some audio to begin</p>
+                </div>
+            `;
+            wordCount = 0;
+            document.getElementById('wordCount').textContent = wordCount;
+        }
+
+        function escapeHtml(text) {
+            const map = {
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#039;'
+            };
+            return text.replace(/[&<>"']/g, m => map[m]);
+        }
+    </script>
+</body>
+</html>
